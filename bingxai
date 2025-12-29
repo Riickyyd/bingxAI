@@ -1,0 +1,147 @@
+{
+  "name": "YouTube BingX Sentiment Monitor",
+  "nodes": [
+    {
+      "parameters": {
+        "triggerTimes": {
+          "item": [
+            {
+              "mode": "everyHour"
+            }
+          ]
+        }
+      },
+      "id": "Cron",
+      "name": "Cron",
+      "type": "n8n-nodes-base.cron",
+      "typeVersion": 1,
+      "position": [200, 300]
+    },
+    {
+      "parameters": {
+        "url": "https://www.googleapis.com/youtube/v3/commentThreads",
+        "method": "GET",
+        "responseFormat": "json",
+        "queryParametersUi": {
+          "parameter": [
+            { "name": "part", "value": "snippet" },
+            { "name": "videoId", "value": "VIDEO_ID_HERE" },
+            { "name": "maxResults", "value": "100" },
+            { "name": "order", "value": "time" },
+            { "name": "key", "value": "YOUR_YOUTUBE_API_KEY" }
+          ]
+        }
+      },
+      "id": "YouTube API",
+      "name": "Fetch YouTube Comments",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 2,
+      "position": [400, 300]
+    },
+    {
+      "parameters": {
+        "functionCode": "const items = [];\nfor (const item of $json.items || []) {\n  const c = item.snippet.topLevelComment.snippet;\n  items.push({\n    commentText: c.textOriginal,\n    commentLower: c.textOriginal.toLowerCase(),\n    author: c.authorDisplayName,\n    publishedAt: c.publishedAt\n  });\n}\nreturn items;"
+      },
+      "id": "Normalize",
+      "name": "Normalize Comments",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 2,
+      "position": [600, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{$json.commentLower}}",
+              "operation": "regex",
+              "value2": "\\b(bingx|bing x|bing-x)\\b"
+            }
+          ]
+        }
+      },
+      "id": "Filter BingX",
+      "name": "Contains BingX?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [800, 300]
+    },
+    {
+      "parameters": {
+        "functionCode": "const negative = [\"scam\",\"fraud\",\"fake\",\"withdraw\",\"can't withdraw\",\"account frozen\",\"lost money\",\"hack\",\"cheated\",\"support not reply\"];\nconst positive = [\"good\",\"great\",\"safe\",\"trust\",\"recommend\",\"profit\",\"best\",\"smooth\",\"love\"];\nlet negScore = 0;\nlet posScore = 0;\nfor (const w of negative) if ($json.commentLower.includes(w)) negScore += 2;\nfor (const w of positive) if ($json.commentLower.includes(w)) posScore += 1;\nreturn [{ ...$json, negScore, posScore }];"
+      },
+      "id": "Keyword Score",
+      "name": "Keyword Scoring",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 2,
+      "position": [1000, 300]
+    },
+    {
+      "parameters": {
+        "model": "gpt-4o-mini",
+        "messages": [
+          {
+            "role": "system",
+            "content": "You are a crypto brand sentiment analyst for BingX.\n\nRules:\n- Positive: praise, trust, recommendation\n- Neutral: questions or comparisons\n- Negative: complaints, accusations, withdrawal issues, scams\n\nIf scam, withdrawal problem, frozen account, or money loss is mentioned, sentiment MUST be Negative.\n\nReturn ONLY valid JSON."
+          },
+          {
+            "role": "user",
+            "content": "Comment: \"{{$json.commentText}}\"\n\nNegative score: {{$json.negScore}}\nPositive score: {{$json.posScore}}\n\nClassify sentiment."
+          }
+        ]
+      },
+      "id": "AI Sentiment",
+      "name": "AI Sentiment Analysis",
+      "type": "n8n-nodes-base.openAi",
+      "typeVersion": 1,
+      "position": [1200, 300],
+      "credentials": {
+        "openAiApi": {
+          "id": "YOUR_OPENAI_API_KEY",
+          "name": "OpenAI"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{$json.sentiment}}",
+              "operation": "equals",
+              "value2": "Negative"
+            }
+          ]
+        }
+      },
+      "id": "Is Negative",
+      "name": "Negative?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [1400, 300]
+    }
+  ],
+  "connections": {
+    "Cron": {
+      "main": [[{ "node": "Fetch YouTube Comments", "type": "main", "index": 0 }]]
+    },
+    "Fetch YouTube Comments": {
+      "main": [[{ "node": "Normalize Comments", "type": "main", "index": 0 }]]
+    },
+    "Normalize Comments": {
+      "main": [[{ "node": "Contains BingX?", "type": "main", "index": 0 }]]
+    },
+    "Contains BingX?": {
+      "main": [
+        [{ "node": "Keyword Scoring", "type": "main", "index": 0 }],
+        []
+      ]
+    },
+    "Keyword Scoring": {
+      "main": [[{ "node": "AI Sentiment Analysis", "type": "main", "index": 0 }]]
+    },
+    "AI Sentiment Analysis": {
+      "main": [[{ "node": "Negative?", "type": "main", "index": 0 }]]
+    }
+  }
+}
